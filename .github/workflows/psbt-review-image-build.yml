@@ -59,8 +59,9 @@ jobs:
             "--app-branch=$APP_BRANCH"
       - name: Verify the boot image and packaged application
         run: |
+          set -euxo pipefail
           sudo apt-get -qq update
-          sudo apt-get -y install mtools
+          sudo apt-get -y install fdisk mtools
           image="os/images/seedsigner_os.${APP_BRANCH}.${BOARD}.img"
           target="os/output/target"
           test -s "$image"
@@ -77,8 +78,10 @@ jobs:
           ')
           for file in config.txt cmdline.txt zImage; do
             mcopy -i "$image@@$offset" "::$file" "$RUNNER_TEMP/$file"
-            test -s "$RUNNER_TEMP/$file"
           done
+          cmp "$RUNNER_TEMP/config.txt" os/output/images/rpi-firmware/config.txt
+          cmp "$RUNNER_TEMP/cmdline.txt" os/output/images/rpi-firmware/cmdline.txt
+          test -s "$RUNNER_TEMP/zImage"
           cmp "$RUNNER_TEMP/zImage" os/output/images/zImage
           mkdir -p artifacts
           cp "$image" "artifacts/SeedSigner-PSBT-review-184d7b79-$BOARD.img"
