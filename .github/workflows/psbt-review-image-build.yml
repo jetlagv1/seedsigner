@@ -14,6 +14,7 @@ concurrency:
 
 env:
   APP_COMMIT: 184d7b79c617d76fd78c162506fe294ef188783f
+  APP_BRANCH: psbt-read-only-review
   OS_COMMIT: e53b517639d04141d18745c8b537d79ea33cb2d1
 
 jobs:
@@ -55,12 +56,12 @@ jobs:
             seedsigner-os-build \
             "--$BOARD" --no-clean \
             --app-repo=https://github.com/jetlagv1/seedsigner.git \
-            "--app-commit-id=$APP_COMMIT"
+            "--app-branch=$APP_BRANCH"
       - name: Verify the boot image and packaged application
         run: |
           sudo apt-get -qq update
           sudo apt-get -y install mtools
-          image="os/images/seedsigner_os.${APP_COMMIT}.${BOARD}.img"
+          image="os/images/seedsigner_os.${APP_BRANCH}.${BOARD}.img"
           target="os/output/target"
           test -s "$image"
           for file in gui/screens/psbt_screens.py models/psbt_review.py views/psbt_review_views.py views/psbt_views.py; do
