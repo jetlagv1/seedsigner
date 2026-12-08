@@ -1,0 +1,96 @@
+name: PSBT review images
+
+on:
+  push:
+    branches: [psbt-review-image-build]
+    paths: [.github/workflows/psbt-review-image-build.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: psbt-review-images
+  cancel-in-progress: true
+
+env:
+  APP_COMMIT: 184d7b79c617d76fd78c162506fe294ef188783f
+  OS_COMMIT: e53b517639d04141d18745c8b537d79ea33cb2d1
+
+jobs:
+  build:
+    name: Build and verify ${{ matrix.board }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        board: [pi0, pi2, pi02w, pi4]
+    env:
+      BOARD: ${{ matrix.board }}
+    steps:
+      - name: Check out the application used for verification
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ env.APP_COMMIT }}
+          path: application
+          persist-credentials: false
+      - name: Check out the official OS builder
+        uses: actions/checkout@v4
+        with:
+          repository: SeedSigner/seedsigner-os
+          ref: ${{ env.OS_COMMIT }}
+          submodules: true
+          path: os
+          persist-credentials: false
+      - name: Build the flashable image
+        working-directory: os
+        run: |
+          docker build --platform linux/amd64 --tag seedsigner-os-build .
+          mkdir -p buildroot_dl
+          docker run --rm --platform linux/amd64 \
+            --volume "$PWD/opt:/opt" \
+            --volume "$PWD/images:/images" \
+            --volume "$PWD/buildroot_dl:/buildroot_dl" \
+            --volume "$PWD/output:/output" \
+            seedsigner-os-build \
+            "--$BOARD" --no-clean \
+            --app-repo=https://github.com/jetlagv1/seedsigner.git \
+            "--app-commit-id=$APP_COMMIT"
+      - name: Verify the boot image and packaged application
+        run: |
+          sudo apt-get -qq update
+          sudo apt-get -y install mtools
+          image="os/images/seedsigner_os.${APP_COMMIT}.${BOARD}.img"
+          target="os/output/target"
+          test -s "$image"
+          for file in gui/screens/psbt_screens.py models/psbt_review.py views/psbt_review_views.py views/psbt_views.py; do
+            cmp "application/src/seedsigner/$file" "$target/opt/src/seedsigner/$file"
+          done
+          jq -e --arg sha "${APP_COMMIT:0:7}" \
+            '.name and .fork and .timestamp and (.short_commit_hash | startswith($sha))' \
+            "$target/opt/src/seedsigner/version.json"
+          test -s "$target/opt/src/seedsigner/resources/seedsigner-translations/l10n/nl/LC_MESSAGES/messages.mo"
+          offset=$(sfdisk --json "$image" | jq -er '
+            .partitiontable | select(.label == "dos" and (.partitions | length) == 1) |
+            .sectorsize * (.partitions[0] | select(.bootable and .type == "c") | .start)
+          ')
+          for file in config.txt cmdline.txt zImage; do
+            mcopy -i "$image@@$offset" "::$file" "$RUNNER_TEMP/$file"
+            test -s "$RUNNER_TEMP/$file"
+          done
+          cmp "$RUNNER_TEMP/zImage" os/output/images/zImage
+          mkdir -p artifacts
+          cp "$image" "artifacts/SeedSigner-PSBT-review-184d7b79-$BOARD.img"
+          printf 'Application commit %s\nSeedSigner OS commit %s\nBoard %s\n' \
+            "$APP_COMMIT" "$OS_COMMIT" "$BOARD" > artifacts/BUILD.txt
+          printf 'Verified boot partition, zImage and installed PSBT review source.\n' >> artifacts/BUILD.txt
+          cd artifacts
+          sha256sum ./*.img > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - name: Upload the checked image
+        uses: actions/upload-artifact@v4
+        with:
+          name: SeedSigner-PSBT-review-184d7b79-${{ matrix.board }}
+          path: artifacts/
+          if-no-files-found: error
+          retention-days: 90
